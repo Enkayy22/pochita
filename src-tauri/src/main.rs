@@ -293,7 +293,7 @@ fn main() {
                     std::thread::spawn(move || {
                         let mut last_frontmost: Option<String> = None;
                         loop {
-                            std::thread::sleep(Duration::from_millis(500));
+                            std::thread::sleep(Duration::from_millis(150));
                             let frontmost_app = frontmost::frontmost_app();
                             let frontmost_id = frontmost_app.as_ref().map(|a| a.bundle_id.clone());
                             // Dragging/clicking Pochita's own window can briefly make
@@ -328,6 +328,14 @@ fn main() {
                             if let Some(p) = reposition {
                                 let (x, y) = safe_position(&window, p.x, p.y);
                                 window.set_position(PhysicalPosition::new(x, y)).ok();
+                            } else if let Ok(pos) = window.outer_position() {
+                                // No app switch this tick, but a display could have
+                                // been unplugged/rearranged underneath her — snap
+                                // back on screen without waiting for the next switch.
+                                if !fits_on_any_monitor(&window, pos.x, pos.y) {
+                                    let (x, y) = safe_position(&window, pos.x, pos.y);
+                                    window.set_position(PhysicalPosition::new(x, y)).ok();
+                                }
                             }
                             if switched {
                                 last_frontmost = frontmost_id;
