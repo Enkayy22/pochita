@@ -62,6 +62,7 @@ async function loadConfig() {
   document.getElementById('autostart-checkbox').checked = !!currentConfig.autostart;
   document.getElementById('allowlist-section').classList.toggle('hidden', currentConfig.visibility_mode !== 'allowlist');
   renderAllowedList();
+  renderAppPositions();
 }
 
 async function saveConfig(patch) {
@@ -129,6 +130,29 @@ function renderAppList() {
     btn.onclick = () => {
       const next = [...(currentConfig.allowed_apps || []), app.bundle_id];
       saveConfig({ allowed_apps: next }).then(renderAllowedList).then(renderAppList);
+    };
+    li.appendChild(btn);
+    ul.appendChild(li);
+  });
+}
+
+function renderAppPositions() {
+  const ul = document.getElementById('app-positions-list');
+  ul.innerHTML = '';
+  (currentConfig.app_positions || []).forEach((p) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span>${p.name} <span class="bundle-id">${p.bundle_id}</span> — (${p.x}, ${p.y})</span>`;
+    const btn = document.createElement('button');
+    btn.textContent = 'Forget';
+    btn.onclick = async () => {
+      try {
+        await fetch(`/api/app-positions/${encodeURIComponent(p.bundle_id)}/reset`, { method: 'POST' });
+        currentConfig.app_positions = currentConfig.app_positions.filter((x) => x.bundle_id !== p.bundle_id);
+        renderAppPositions();
+        toast('Forgot position');
+      } catch (e) {
+        toast('Failed to forget: ' + e.message, true);
+      }
     };
     li.appendChild(btn);
     ul.appendChild(li);

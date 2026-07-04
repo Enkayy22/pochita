@@ -29,6 +29,38 @@ fn option_key_held() -> bool {
     unsafe { CGEventSourceFlagsState(COMBINED_SESSION_STATE) & ALT_MASK != 0 }
 }
 
+// Is (x, y) — the window's top-left — within any currently connected
+// monitor's bounds? Used to guard against restoring/jumping to a position
+// left over from a display that's since been unplugged or swapped.
+fn fits_on_any_monitor(window: &tauri::WebviewWindow, x: i32, y: i32) -> bool {
+    let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(128, 128));
+    window.available_monitors().map(|monitors| {
+        monitors.iter().any(|m| {
+            let p = m.position();
+            let s = m.size();
+            x + win_size.width as i32 > p.x && x < p.x + s.width as i32
+                && y + win_size.height as i32 > p.y && y < p.y + s.height as i32
+        })
+    }).unwrap_or(false)
+}
+
+// Clamps (x, y) onto the primary monitor if it doesn't fit on any connected
+// monitor as-is.
+fn safe_position(window: &tauri::WebviewWindow, x: i32, y: i32) -> (i32, i32) {
+    if fits_on_any_monitor(window, x, y) {
+        return (x, y);
+    }
+    let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(128, 128));
+    if let Ok(Some(m)) = window.primary_monitor() {
+        let p = m.position();
+        let s = m.size();
+        let max_x = (p.x + s.width as i32 - win_size.width as i32).max(p.x);
+        let max_y = (p.y + s.height as i32 - win_size.height as i32).max(p.y);
+        return (x.clamp(p.x, max_x), y.clamp(p.y, max_y));
+    }
+    (x, y)
+}
+
 #[link(name = "objc")]
 extern "C" {
     fn object_setClass(
@@ -131,6 +163,14 @@ fn main() {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
                 let window = app.get_webview_window("main").unwrap();
+                let own_id = app.config().identifier.clone();
+                // Last app NSWorkspace reported frontmost that wasn't Pochita
+                // herself — an Option-drag briefly makes her own non-activating
+                // panel "frontmost" per NSWorkspace, so live-querying frontmost
+                // *during* a drag would misattribute the saved position to her
+                // own bundle id. Populated only by the poller below, which
+                // explicitly filters that out.
+                let last_external_app: Arc<Mutex<Option<frontmost::AppInfo>>> = Arc::new(Mutex::new(None));
 
                 apply_overlay_behavior(&window);
                 // One-time initial nudge to the front. Deliberately not repeated in
@@ -163,19 +203,42 @@ fn main() {
                 {
                     let c = cfg.lock().unwrap();
                     window.set_size(LogicalSize::new(64.0 * c.size as f64, 64.0 * c.size as f64))?;
-                    if let (Some(x), Some(y)) = (c.x, c.y) {
+                    let saved = frontmost::frontmost_bundle_id()
+                        .filter(|id| id != &own_id)
+                        .and_then(|id| c.app_positions.get(&id))
+                        .map(|p| (p.x, p.y))
+                        .or_else(|| match (c.x, c.y) { (Some(x), Some(y)) => Some((x, y)), _ => None });
+                    drop(c);
+                    if let Some((x, y)) = saved {
+                        let (x, y) = safe_position(&window, x, y);
                         window.set_position(PhysicalPosition::new(x, y))?;
                     }
                 }
 
-                // ── persist position on move ──
+                // ── persist position on move, keyed to the last known
+                //    non-Pochita frontmost app (see last_external_app above —
+                //    a live frontmost query here would be unreliable mid-drag).
+                //    Only user-initiated drags (Option held) count — the
+                //    periodic apply_overlay_behavior reassertion above can
+                //    itself trigger spurious Moved events, which must not
+                //    overwrite a saved position. ──
                 {
                     let cfg = cfg.clone();
+                    let last_external_app = last_external_app.clone();
                     window.on_window_event(move |event| {
                         if let WindowEvent::Moved(pos) = event {
+                            if !option_key_held() {
+                                return;
+                            }
                             let mut c = cfg.lock().unwrap();
                             c.x = Some(pos.x);
                             c.y = Some(pos.y);
+                            if let Some(app) = last_external_app.lock().unwrap().clone() {
+                                c.app_positions.insert(
+                                    app.bundle_id,
+                                    config::AppPosition { name: app.name, x: pos.x, y: pos.y },
+                                );
+                            }
                             c.save();
                         }
                     });
@@ -217,33 +280,58 @@ fn main() {
                     std::thread::spawn(move || server::start(handle, cfg));
                 }
 
-                // ── per-app visibility: show/hide based on the frontmost app
-                //    when in allowlist mode; otherwise leave the tray toggle
-                //    (or "always" mode's default-visible) in charge ──
+                // ── per-app visibility + per-app position: show/hide based on
+                //    the frontmost app when in allowlist mode (otherwise leave
+                //    the tray toggle / "always" mode's default-visible in
+                //    charge), and jump to that app's saved position, if any,
+                //    whenever the frontmost app changes ──
                 {
                     let window = window.clone();
                     let cfg = cfg.clone();
-                    let own_id = app.config().identifier.clone();
-                    std::thread::spawn(move || loop {
-                        std::thread::sleep(Duration::from_millis(500));
-                        let c = cfg.lock().unwrap();
-                        if c.visibility_mode != "allowlist" {
-                            continue;
-                        }
-                        let allowed = c.allowed_apps.clone();
-                        drop(c);
-                        let frontmost = frontmost::frontmost_bundle_id();
-                        // Dragging/clicking Pochita's own window can briefly make
-                        // her own process "frontmost" — that should never count as
-                        // "not allowed" and hide her out from under the user's cursor.
-                        if frontmost.as_deref() == Some(own_id.as_str()) {
-                            continue;
-                        }
-                        let should_show = frontmost.map(|id| allowed.contains(&id)).unwrap_or(false);
-                        match (should_show, window.is_visible().unwrap_or(true)) {
-                            (true, false) => { window.show().ok(); }
-                            (false, true) => { window.hide().ok(); }
-                            _ => {}
+                    let own_id = own_id.clone();
+                    let last_external_app = last_external_app.clone();
+                    std::thread::spawn(move || {
+                        let mut last_frontmost: Option<String> = None;
+                        loop {
+                            std::thread::sleep(Duration::from_millis(500));
+                            let frontmost_app = frontmost::frontmost_app();
+                            let frontmost_id = frontmost_app.as_ref().map(|a| a.bundle_id.clone());
+                            // Dragging/clicking Pochita's own window can briefly make
+                            // her own process "frontmost" — that should never count as
+                            // "not allowed", hide her out from under the user's cursor,
+                            // be treated as an app switch, or become the app a saved
+                            // position gets attributed to (see last_external_app).
+                            if frontmost_id.as_deref() == Some(own_id.as_str()) {
+                                continue;
+                            }
+                            *last_external_app.lock().unwrap() = frontmost_app;
+
+                            let c = cfg.lock().unwrap();
+                            let should_show = c.visibility_mode == "allowlist"
+                                && frontmost_id.as_ref().map(|id| c.allowed_apps.contains(id)).unwrap_or(false);
+                            let visibility_managed = c.visibility_mode == "allowlist";
+                            let switched = frontmost_id != last_frontmost;
+                            let reposition = if switched {
+                                frontmost_id.as_ref().and_then(|id| c.app_positions.get(id).cloned())
+                            } else {
+                                None
+                            };
+                            drop(c);
+
+                            if visibility_managed {
+                                match (should_show, window.is_visible().unwrap_or(true)) {
+                                    (true, false) => { window.show().ok(); }
+                                    (false, true) => { window.hide().ok(); }
+                                    _ => {}
+                                }
+                            }
+                            if let Some(p) = reposition {
+                                let (x, y) = safe_position(&window, p.x, p.y);
+                                window.set_position(PhysicalPosition::new(x, y)).ok();
+                            }
+                            if switched {
+                                last_frontmost = frontmost_id;
+                            }
                         }
                     });
                 }

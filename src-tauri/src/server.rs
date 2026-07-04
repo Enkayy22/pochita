@@ -131,9 +131,15 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>) {
             (Method::Get, "/api/config") => {
                 let c = cfg.lock().unwrap().clone();
                 let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+                let app_positions: Vec<_> = c.app_positions.iter()
+                    .map(|(bundle_id, p)| serde_json::json!({
+                        "bundle_id": bundle_id, "name": p.name, "x": p.x, "y": p.y,
+                    }))
+                    .collect();
                 json_response(request, 200, serde_json::json!({
                     "size": c.size, "sounds": c.sounds,
                     "visibility_mode": c.visibility_mode, "allowed_apps": c.allowed_apps,
+                    "app_positions": app_positions,
                     "autostart": autostart,
                 }));
             }
@@ -164,6 +170,14 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>) {
                     let al = app.autolaunch();
                     if autostart { al.enable().ok(); } else { al.disable().ok(); }
                 }
+                c.save();
+                json_response(request, 200, serde_json::json!({ "ok": true }));
+            }
+
+            (Method::Post, p) if p.starts_with("/api/app-positions/") && p.ends_with("/reset") => {
+                let bundle_id = &p["/api/app-positions/".len()..p.len() - "/reset".len()];
+                let mut c = cfg.lock().unwrap();
+                c.app_positions.remove(bundle_id);
                 c.save();
                 json_response(request, 200, serde_json::json!({ "ok": true }));
             }

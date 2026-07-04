@@ -42,9 +42,28 @@ pub fn frontmost_bundle_id() -> Option<String> {
     }
 }
 
+#[derive(Clone)]
 pub struct AppInfo {
     pub bundle_id: String,
     pub name: String,
+}
+
+/// Bundle id + display name of the frontmost app in one call — used when
+/// recording where Pochita was dragged to, so the name can be persisted
+/// alongside the id even if the app later isn't running.
+pub fn frontmost_app() -> Option<AppInfo> {
+    unsafe {
+        let app: *mut AnyObject = msg_send![workspace(), frontmostApplication];
+        if app.is_null() {
+            return None;
+        }
+        let bundle_id = ns_string_to_string(msg_send![app, bundleIdentifier]);
+        let name = ns_string_to_string(msg_send![app, localizedName]);
+        match (bundle_id, name) {
+            (Some(bundle_id), Some(name)) => Some(AppInfo { bundle_id, name }),
+            _ => None,
+        }
+    }
 }
 
 /// Regular (Dock-visible) running apps only — skips background/agent processes.

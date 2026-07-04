@@ -1,8 +1,16 @@
 // Persisted app config at ~/.pochita/config.json
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct AppPosition {
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -13,6 +21,7 @@ pub struct Config {
     pub sounds: String,           // "off" | "attention" | "all"
     pub visibility_mode: String,  // "always" | "allowlist"
     pub allowed_apps: Vec<String>, // bundle ids, used when visibility_mode == "allowlist"
+    pub app_positions: HashMap<String, AppPosition>, // bundle id -> last position dragged to while that app was frontmost
 }
 
 impl Default for Config {
@@ -24,6 +33,7 @@ impl Default for Config {
             sounds: "attention".into(),
             visibility_mode: "always".into(),
             allowed_apps: Vec::new(),
+            app_positions: HashMap::new(),
         }
     }
 }
