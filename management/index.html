@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Pochita Settings</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <h1>🐶 Pochita Settings</h1>
+    <p class="sub">Changes apply live — no restart needed.</p>
+  </header>
+
+  <nav id="tabs">
+    <button data-tab="general" class="active">General</button>
+    <button data-tab="visibility">Visibility</button>
+    <button data-tab="sprites">Sprites</button>
+    <button data-tab="sounds">Sounds</button>
+  </nav>
+
+  <main>
+    <section id="tab-general" class="tab active">
+      <h2>General</h2>
+      <div class="field">
+        <label>Size</label>
+        <div class="btn-group" id="size-group">
+          <button data-value="1">1×</button>
+          <button data-value="2">2×</button>
+          <button data-value="3">3×</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>Sounds</label>
+        <div class="btn-group" id="sound-mode-group">
+          <button data-value="off">Off</button>
+          <button data-value="attention">Attention only</button>
+          <button data-value="all">All</button>
+        </div>
+      </div>
+      <div class="field">
+        <label><input type="checkbox" id="autostart-checkbox" /> Launch Pochita at login</label>
+      </div>
+    </section>
+
+    <section id="tab-visibility" class="tab">
+      <h2>Visibility</h2>
+      <p class="hint">Control which apps Pochita appears over.</p>
+      <div class="field">
+        <div class="btn-group" id="visibility-mode-group">
+          <button data-value="always">Always show</button>
+          <button data-value="allowlist">Only show over selected apps</button>
+        </div>
+      </div>
+      <div id="allowlist-section" class="hidden">
+        <h3>Running apps</h3>
+        <ul id="app-list" class="app-list"></ul>
+        <div class="field">
+          <label>Add by bundle ID (for apps not currently running)</label>
+          <div class="row">
+            <input id="manual-bundle-id" type="text" placeholder="com.example.app" />
+            <button id="add-bundle-id">Add</button>
+          </div>
+        </div>
+        <h3>Allowed</h3>
+        <ul id="allowed-list" class="app-list"></ul>
+      </div>
+    </section>
+
+    <section id="tab-sprites" class="tab">
+      <h2>Sprites</h2>
+      <div class="guide">
+        <strong>Format guide</strong> — each sprite is a single PNG: a horizontal strip
+        of animation frames, each frame <strong>64px wide × 64px tall</strong>, transparent
+        background. A 4-frame sprite is 256×64px total.
+        <div class="diagram">
+          <div class="frame">1</div><div class="frame">2</div><div class="frame">3</div><div class="frame">4</div>
+          <span class="dim-h">64px</span>
+        </div>
+      </div>
+      <div id="sprite-cards" class="cards"></div>
+    </section>
+
+    <section id="tab-sounds" class="tab">
+      <h2>Sounds</h2>
+      <div class="guide"><strong>Format guide</strong> — WAV files, any short length works best (under 1s).</div>
+      <div id="sound-cards" class="cards"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
